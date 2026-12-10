@@ -54,6 +54,9 @@ arduino-cli compile --fqbn arduino:avr:leonardo firmware/emulateur_rf
 arduino-cli upload  --fqbn arduino:avr:leonardo -p /dev/ttyACM0 firmware/emulateur_rf
 ```
 
+Le firmware compilé (`emulateur_rf.hex`) est aussi produit à chaque modification par GitHub Actions (onglet *Actions*, et pages *Releases* pour les versions `v*`). Pour le flasher sans l'IDE : appuyer deux fois sur reset (ou ouvrir le port à 1200 bauds), puis
+`avrdude -p atmega32u4 -c avr109 -P /dev/ttyACM0 -b 57600 -U flash:w:emulateur_rf.hex:i` sur le port du chargeur.
+
 Sous Linux, **ModemManager** peut occuper le port du chargeur de démarrage pendant le flash. Si l'envoi échoue, arrêtez-le le temps du flash : `sudo systemctl stop ModemManager`.
 
 Ne pas flasher pendant que le jeu tourne : le module ne répond plus pendant quelques secondes et le jeu peut passer en erreur de carte (5103, 5123). Il faut alors redémarrer la borne.
