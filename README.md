@@ -39,6 +39,10 @@ Retirer le module RF d'origine et se brancher à sa place sur **CN101** (7 broch
 
 PN532 : VCC → 5 V (VCC), GND → GND, SDA → broche 2, SCL → broche 3.
 
+![Émulateur monté dans le lecteur : PN532 HW-147 à la place de l'antenne d'origine, Pro Micro branché sur CN101](docs/montage.jpg)
+
+*Le PN532 (HW-147, en rouge) est placé à l'emplacement de l'antenne d'origine, sous le trajet de la carte, avec la ferrite derrière. Le Pro Micro, à droite, est branché sur CN101 et alimenté par l'USB (câble blanc).*
+
 Placer l'antenne du PN532 à l'emplacement de l'antenne d'origine, en face de la position de lecture de la carte, avec la ferrite derrière. `outils/detection.py` aide à la positionner.
 
 ### Alimentation
