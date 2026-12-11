@@ -23,7 +23,7 @@ Pas encore testé : l'impression sur des cartes thermiques réinscriptibles. L'i
 | Module **PN532** en I2C (testé : HW-147) | interrupteurs en mode I2C ; sur le HW-147 testé, la position est l'inverse de la sérigraphie |
 | Cartes **Mifare Classic 4K** (S70, ou clones FM11RF32) | une 1K est trop petite pour le permis (voir plus bas) |
 | Feuille de **ferrite** | entre l'antenne du PN532 et la pièce métallique du capot du lecteur, sinon aucune carte n'est détectée |
-| Alimentation **USB 5 V** | voir « Alimentation » |
+| Câble USB | seulement pour flasher et déboguer : en fonctionnement, l'émulateur est alimenté par CN101 |
 
 ## Câblage
 
@@ -35,19 +35,23 @@ Retirer le module RF d'origine et se brancher à sa place sur **CN101** (7 broch
 | 2 | distributeur → module | RX1 (broche 0) |
 | 3 | module → distributeur | TX0 (broche 1) |
 | 4, 5, 6 | non utilisées | non connectées |
-| 7 | +5 V | voir « Alimentation » |
+| 7 | +5 V | VCC (voir « Alimentation ») |
 
 PN532 : VCC → 5 V (VCC), GND → GND, SDA → broche 2, SCL → broche 3.
 
 ![Émulateur monté dans le lecteur : PN532 HW-147 à la place de l'antenne d'origine, Pro Micro branché sur CN101](docs/montage.jpg)
 
-*Le PN532 (HW-147) est placé à l'emplacement de l'antenne d'origine, sous le trajet de la carte, avec de la ferrite pour l'isoler du métal du lecteur. Le Pro Micro, à droite, est branché sur CN101 et alimenté par l'USB (câble blanc).*
+*Le PN532 (HW-147) est placé à l'emplacement de l'antenne d'origine, sous le trajet de la carte, avec de la ferrite pour l'isoler du métal du lecteur. Le Pro Micro, à droite, est branché sur CN101. Sur la photo, il est aussi relié en USB (câble blanc) pour le débogage.*
 
 Placer l'antenne du PN532 à l'emplacement de l'antenne d'origine, en face de la position de lecture de la carte, avec la ferrite derrière. `outils/detection.py` aide à la positionner.
 
 ### Alimentation
 
-Sur le lecteur testé, le +5 V de CN101 s'effondrait sous la charge du PN532. Ça vient peut-être d'un défaut de ce lecteur. La solution qui marche : **alimenter le Pro Micro par son port USB** (chargeur ou port USB de la borne), avec la masse commune par CN101, et la broche 7 non connectée. Ne pas brancher le +5 V de CN101 et l'USB en même temps.
+L'émulateur est **alimenté par le +5 V de CN101** (broche 7), comme le module d'origine : aucune alimentation externe n'est nécessaire.
+
+L'USB ne sert qu'à flasher le firmware et à suivre la trace (moniteur série). Pendant le débogage, le Pro Micro reçoit alors deux alimentations 5 V en même temps : pour une session longue, il est plus prudent de débrancher la broche 7.
+
+Lors des premiers essais, le +5 V de CN101 semblait s'effondrer sous la charge du PN532, d'où une alimentation provisoire par l'USB. Ce n'est plus le cas avec le montage actuel. Si le PN532 ne répond pas ou si les cartes ne sont pas détectées, mesurer la tension sur CN101 pendant une lecture.
 
 ## Compilation et flash
 
