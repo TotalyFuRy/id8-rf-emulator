@@ -95,6 +95,110 @@ Ne pas flasher pendant que le jeu tourne : le module ne répond plus pendant que
 
 Le protocole entre le distributeur et le module RF, les délais attendus et le format du permis sont décrits dans [docs/PROTOCOLE.md](docs/PROTOCOLE.md).
 
+## Protocole PC ↔ distributeur de cartes
+
+Sur la borne, le pilote `picodaemon.exe` dialogue avec le distributeur sur **COM2**. Le jeu passe par lui, via une mémoire partagée. On peut aussi piloter le distributeur directement depuis un PC, avec un adaptateur USB-série RS-232. Cette partie ne dépend pas de l'émulateur. Les points marqués *(probable)* sont déduits du pilote, mais n'ont pas été vérifiés sur le matériel.
+
+### Liaison
+
+**38 400 bauds, 8N1**, sans contrôle de flux. Le lecteur met quelques secondes à répondre après sa mise sous tension. Laisser environ 1 s entre deux commandes.
+
+### Trame PC → distributeur
+
+```
+02  LEN  CMD  00 00 00  [DONNÉES × n]  03  BCC
+```
+
+- `LEN` = n + 6 (de `CMD` à `BCC` inclus) ;
+- `BCC` = XOR de tous les octets de `LEN` à `03` inclus ;
+- les trois `00` sont toujours nuls.
+
+```python
+def trame(cmd: int, donnees: bytes = b"") -> bytes:
+    corps = bytes([len(donnees) + 6, cmd, 0, 0, 0]) + donnees + b"\x03"
+    bcc = 0
+    for b in corps:
+        bcc ^= b
+    return b"\x02" + corps + bytes([bcc])
+
+# trame(0x20)                == 02 06 20 00 00 00 03 25
+# trame(0xD1, b"\x0d\x00\x00") == 02 09 D1 00 00 00 0D 00 00 03 D6
+```
+
+### Échange
+
+1. Le PC envoie la trame.
+2. Le distributeur répond `06` (ACK) en moins de 1,2 s. Sans ACK, le PC renvoie la trame (3 essais au total).
+3. Le PC envoie `05` (ENQ) pour réclamer la réponse.
+4. Le distributeur répond `02 LEN [LEN octets]`. Les `LEN` octets se terminent par `03 BCC`, où `BCC` est le XOR de `LEN` et des octets qui suivent jusqu'à `03` inclus.
+5. Si la réponse indique « occupé » (`RPS2 '0'`, `RPS3 '3'`), le PC attend 100 ms et renvoie `05`. Une opération mécanique peut rester occupée jusqu'à 90 s.
+
+### Réponse
+
+| Octet | Contenu |
+|---|---|
+| 0 | écho de la commande *(probable)* |
+| 1 | `RPS1` : capteurs (voir plus bas) |
+| 2 | `RPS2` : état (caractère ASCII) |
+| 3 | `RPS3` : sous-état (caractère ASCII) |
+| 4… | données éventuelles |
+
+| `RPS2` `RPS3` | Sens |
+|---|---|
+| `'0'` `'0'` | succès |
+| `'0'` `'3'` | occupé : renvoyer `05` |
+| `'0'` `'4'` | en attente (après `33` : attend que la carte soit insérée) |
+| `'0'` `'2'` | paramètre refusé, ou opération impossible dans l'état actuel |
+| `'3'` | erreur mécanique (bourrage, carte coincée) |
+| `'5'`, `` '`' ``, `'b'` | autres erreurs, sens précis inconnu |
+| `'a'` | pas de réponse du module RF (sur `D1` et `D2`) |
+
+Bits de `RPS1` (1 = capteur actif), d'après le menu de test du jeu :
+
+| 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x80 |
+|---|---|---|---|---|---|---|---|
+| PT1 (entrée) | PT3 (intérieur) | PT4 | PT5 | PT6 | DISPENSER (cartes dans le stock) | SHUTTER1 (trappe fermée) | SHUTTER2 (trappe ouverte) |
+
+Valeurs courantes : `80` trappe ouverte, vide ; `81` carte à la sortie ; `43` carte en position de lecture, trappe fermée ; `42` carte sous la tête d'impression ; `A0` stock chargé, lecteur vide.
+
+### Commandes
+
+| CMD | Données (ASCII sauf `D1`) | Rôle |
+|---|---|---|
+| `F0` | — | version (`"AP:H5484-0116,OS:H5483-0116"`) |
+| `20` | — | état (`RPS` seuls) ; picodaemon l'envoie toutes les 4 s environ |
+| `10` | `'0'` / `'1'` | initialisation de l'unité ; `'1'` utilisé par le jeu (avec l'imprimante *(probable)*). Pousse vers la sortie une carte restée dans le trajet |
+| `D0` | `'1'` / `'0'` | ouvrir / fermer la trappe |
+| `33` | `"200"` | prendre une carte par la trappe : `'4'` (attend la carte), `'3'` (avale), puis `'0'` |
+| `B0` | `'1'` | sortir une carte neuve du stock vers la position de lecture |
+| `80` | — | éjecter la carte (ouvrir la trappe avant avec `D0 '1'`) |
+| `40` | — | annulation *(probable)* |
+| `A0` / `A1` | — / `'0'` | nettoyage *(probable)* / inconnu |
+| `D2` | `'1'` / `'0'` | routine de réglage RFID ; `'1'` si une carte vient d'être chargée |
+| `D1` | octets bruts | **passerelle vers le module RF** : les données sont envoyées telles quelles au module ([docs/PROTOCOLE.md](docs/PROTOCOLE.md)). Dans la réponse, l'octet de données 0 donne la longueur, et les suivants sont la réponse du module |
+| `78` | `"<00000"` | réglages d'impression (le jeu envoie toujours `"<00000"`) |
+| `7B` | en-tête de 12 octets + image | impression (voir plus bas) |
+
+### Séquences types
+
+- **Démarrage (picodaemon)** : `10 '0'`, puis `D0 '0'`.
+- **Prendre une carte par la trappe** : `D0 '1'`, puis `33 "200"` répété tant que la réponse est `'4'` ou `'3'`, puis `D0 '0'`. `RPS1` passe à `43`.
+- **Sortir une carte du stock** : `B0 '1'`, attendre la fin de « occupé ».
+- **Lire le permis** : `D2 '1'`, puis par `D1` : `F7`, `48`, `28`, `4D` (identifiant), `2D` + identifiant + mot de passe, puis `0D` + numéro de bloc (0, 16, 32… 240) pour chacune des 16 pages de 128 octets.
+- **Écrire** : par `D1` : `ED`, `8D` + écart jusqu'au bloc visé, puis `CD` + 8 octets par bloc (le pointeur avance tout seul).
+- **Éjecter** : `D0 '1'`, puis `80`. `RPS1` passe à `81`, puis à `80` quand la carte est retirée.
+
+### Impression (`7B`)
+
+- **Image** : 400 points × 556 lignes, 1 bit par point, 50 octets par ligne, bit de poids fort à gauche. Un bit à 1 donne un point noir.
+- **Découpage** : l'image est envoyée en paquets de 236 octets au plus, chacun dans une trame `7B`.
+- **Chaque paquet** commence par un en-tête de 12 octets : `'1'` s'il reste des paquets ou `'0'` pour le dernier, `'0'` (effacer puis imprimer *(probable)*), largeur et hauteur (2 octets chacune, gros-boutiste), x et y de départ (2 + 2), numéro du paquet (à partir de 1), nombre de paquets.
+- **Accusés** : chaque paquet n'attend que l'ACK `06`. La réponse (`05`) n'est demandée qu'après le dernier.
+- **Image entière** : 118 paquets.
+- **Effacement** : imprimer une image entièrement à zéro efface la carte.
+- **Position de la carte** : elle doit être sous la tête (`RPS1` `42`). Si elle est encore à l'entrée (`43`), la première impression l'y amène.
+- **Alimentation** : la tête thermique peut demander plus de 3 A en pointe, et une alimentation trop faible donne des aplats pâles.
+
 ## Licence
 
 - Code de l'émulateur et outils : licence MIT ([LICENSE](LICENSE)).
